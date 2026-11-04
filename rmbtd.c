@@ -279,8 +279,8 @@ ssize_t my_read(MY_SOCK b, void *buf, size_t count, char use_websocket) {
             finFlagSet = (tmpBuf[0] & 0x80) == 0x80;            
             //prevent buffer overflow
             if ((totalRead + in_len) > count) {
-                syslog(LOG_DEBUG, "preventing possible buffer overflow with continuation frame %zd %zu %zu %d", totalRead, in_len, count, finFlagSet);                totalRead += in_len;
-                continue;
+                syslog(LOG_DEBUG, "preventing possible buffer overflow with continuation frame %zd %zu %zu %d", totalRead, in_len, count, finFlagSet);
+                return -1;
             }
             
             //move the gathered data to the buffer at the current position
@@ -721,12 +721,14 @@ void handle_connection(int thread_num, MY_SOCK sock, char** chunk_buffer_pointer
         int get;
 
         
-        r = my_organic_read(sock, buf1, MAX_LINE_LENGTH);
+        r = my_organic_read(sock, buf1, MAX_LINE_LENGTH - 1);
         if (r <= 0) {
             syslog(LOG_INFO, "initialization error: connection reset rmbtws: %d %d", r, (int) ERR_get_error());
             ERR_print_errors_fp(stdout);
             return;
         }
+        //terminate, since regexec and the handshake parser use string functions
+        buf1[r] = '\0';
 
         //websocket handshake?
         get = strncmp((char*) buf1, "GET ", 4);
@@ -987,7 +989,7 @@ void handle_connection(int thread_num, MY_SOCK sock, char** chunk_buffer_pointer
                     write_err(sock, use_websocket);
                 else
                 {
-                    int r = my_readline(sock, buf1, size_of_buffer, use_websocket);
+                    int r = my_readline(sock, buf1, sizeof(buf1), use_websocket);
                     if (r <= 0)
                         return;
                     
@@ -1210,7 +1212,8 @@ static void *worker_thread_main(void *arg)
         else
         {
             sock = BIO_new(BIO_s_fd());
-            BIO_set_fd(sock, socket_descriptor, BIO_CLOSE);
+            //socket_descriptor is closed explicitly below, avoid a double close
+            BIO_set_fd(sock, socket_descriptor, BIO_NOCLOSE);
         }
 #else
         if (use_ssl)
@@ -1794,7 +1797,13 @@ int main(int argc, char **argv)
     do_bind();
     
     if (_setuid != 0 || _setgid != 0)
-        drop_privs(_setuid, _setgid);
+    {
+        if (drop_privs(_setuid, _setgid) == -1)
+        {
+            syslog_and_print(LOG_ERR, "could not drop privileges: %m");
+            return EXIT_FAILURE;
+        }
+    }
     
     start_threads();
     

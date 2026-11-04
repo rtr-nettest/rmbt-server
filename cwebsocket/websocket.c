@@ -56,8 +56,10 @@ void freeHandshake(struct handshake *hs)
 static char* getUptoLinefeed(const char *startFrom)
 {
     char *writeTo = NULL;
-    uint8_t newLength = strstr_P(startFrom, rn) - startFrom;
-    assert(newLength);
+    const char *lineEnd = strstr_P(startFrom, rn);
+    // empty or unterminated header values are possible with malicious input,
+    // so they must not trigger an assert (which would abort the whole server)
+    size_t newLength = lineEnd ? (size_t)(lineEnd - startFrom) : 0;
     writeTo = (char *)malloc(newLength+1); //+1 for '\x00'
     assert(writeTo);
     memcpy(writeTo, startFrom, newLength);
@@ -133,7 +135,7 @@ enum wsFrameType wsParseHandshake(const uint8_t *inputFrame, size_t inputLength,
             inputPtr += strlen_P(versionField);
             char *versionString = NULL;
             versionString = getUptoLinefeed(inputPtr);
-            if (memcmp_P(versionString, version, strlen_P(version)) != 0)
+            if (strncmp(versionString, version, strlen_P(version)) != 0)
                 versionMismatch = TRUE;
             free(versionString);
         } else
@@ -153,7 +155,7 @@ enum wsFrameType wsParseHandshake(const uint8_t *inputFrame, size_t inputLength,
             compare = getUptoLinefeed(inputPtr);
             strtolower(compare);
             assert(compare);
-            if (memcmp_P(compare, websocket, strlen_P(websocket)) == 0)
+            if (strncmp(compare, websocket, strlen_P(websocket)) == 0)
                 upgradeFlag = TRUE;
             free(compare);
         };
